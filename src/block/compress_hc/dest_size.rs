@@ -118,23 +118,19 @@ fn parse_capacity(input_length: usize, output_length: usize) -> usize {
 fn dest_size_params(level: u8, output_length: usize) -> HcLevelParams {
     let mut params = hc_level_params(level.min(12));
     if level >= 12 && params.strategy == HcCompressionStrategy::Optimal {
+        // A 32 KiB output gets 4096 attempts, a quarter of whole-buffer level
+        // 12's, and smaller outputs proportionally fewer. Searching less than
+        // this left 4 KiB outputs over 1% larger than liblz4's destSize on
+        // native code.
         const MAX_OUTPUT: usize = 32 * 1024;
-        const MAX_ATTEMPTS: usize = 192;
-        // Fixed-output parsing gets less value from evaluating every
-        // alternate parse, so use the cheaper optimal-update policy here.
-        params.full_optimal_update = false;
-        const MIN_ATTEMPTS: usize = 48;
-        params.max_attempts = params
-            .max_attempts
-            .min(MAX_ATTEMPTS)
+        const MAX_ATTEMPTS: usize = 4096;
+        const MIN_ATTEMPTS: usize = 96;
+        params.max_attempts = MAX_ATTEMPTS
             .saturating_mul(output_length.min(MAX_OUTPUT))
             .div_ceil(MAX_OUTPUT)
             .max(MIN_ATTEMPTS);
-        if output_length <= 8 * 1024 {
-            // Small fixed outputs gain less from searching alternate parses
-            // once a match is long enough to dominate the literal prefix.
-            params.sufficient_match_len = params.sufficient_match_len.min(128);
-        }
+        // A match this long is taken without searching alternate parses.
+        params.sufficient_match_len = 512;
     }
     params
 }
@@ -151,7 +147,7 @@ fn optimal_dest_size(
 ) -> (usize, usize) {
     block.resize(parse_capacity(input.len(), output.len()), 0);
     let mut sink = SliceSink::new(block, 0);
-    let literal_start = parse_optimal_sequences_with_scratch(
+    let literal_start = parse_optimal_sequences_with_scratch::<true>(
         input,
         0,
         &mut sink,
@@ -335,29 +331,26 @@ mod tests {
     #[test]
     fn level_12_search_budget_scales_with_fixed_output_capacity() {
         for (capacity, attempts) in [
-            (4 * 1024, 48),
-            (8 * 1024, 48),
-            (16 * 1024, 96),
-            (32 * 1024, 192),
-            (64 * 1024, 192),
+            (1024, 128),
+            (4 * 1024, 512),
+            (8 * 1024, 1024),
+            (16 * 1024, 2048),
+            (32 * 1024, 4096),
+            (64 * 1024, 4096),
         ] {
             assert_eq!(dest_size_params(12, capacity).max_attempts, attempts);
         }
+        assert_eq!(dest_size_params(12, 512).max_attempts, 96);
         assert_eq!(dest_size_params(11, 4 * 1024).max_attempts, 512);
     }
 
     #[test]
-    fn level_12_small_outputs_commit_on_medium_matches() {
-        assert_eq!(dest_size_params(12, 4 * 1024).sufficient_match_len, 128);
-        assert_eq!(dest_size_params(12, 8 * 1024).sufficient_match_len, 128);
-        assert_eq!(dest_size_params(12, 16 * 1024).sufficient_match_len, 512);
-    }
-
-    #[test]
-    fn fixed_output_uses_less_optimal_search_than_full_compression() {
-        assert!(hc_level_params(12).full_optimal_update);
-        assert!(!dest_size_params(12, 4 * 1024).full_optimal_update);
-        assert!(!dest_size_params(12, 8 * 1024).full_optimal_update);
+    fn level_12_fixed_output_keeps_the_full_optimal_search() {
+        for capacity in [4 * 1024, 32 * 1024] {
+            let params = dest_size_params(12, capacity);
+            assert!(params.full_optimal_update);
+            assert_eq!(params.sufficient_match_len, 512);
+        }
     }
 
     /// Input that makes one parser step write as much as it can: noise up to

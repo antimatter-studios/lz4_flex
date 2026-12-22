@@ -176,7 +176,8 @@ fn the_ratio_is_within_two_percent_of_liblz4() {
         data.extend(noise(3000, i + 100));
         data.extend(text(30_000, i + 200));
     }
-    let run = |compress: &mut dyn FnMut(&[u8], &mut [u8]) -> (usize, usize)| {
+    type DestSize<'a> = dyn FnMut(&[u8], &mut [u8]) -> (usize, usize) + 'a;
+    let run = |compress: &mut DestSize| {
         let (mut pos, mut total) = (0usize, 0usize);
         let mut dst = vec![0u8; 32768];
         while pos < data.len() {

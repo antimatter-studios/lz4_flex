@@ -111,8 +111,8 @@ pub(crate) const fn hc_level_params(level: u8) -> HcLevelParams {
         // 12, or defensive fallback if `level` was not clamped
         _ => HcLevelParams {
             strategy: HcCompressionStrategy::Optimal,
-            max_attempts: 4096,
-            sufficient_match_len: 512,
+            max_attempts: 16384,
+            sufficient_match_len: LZ4_OPT_NUM,
             full_optimal_update: true,
         },
     }

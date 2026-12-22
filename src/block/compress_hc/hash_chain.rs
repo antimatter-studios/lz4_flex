@@ -898,6 +898,7 @@ fn find_best_hash_chain_match(
 /// `stream_offset` is the logical position of `input[0]` in the stream.
 ///
 /// Returns the best wider match found, or `None` if no match beats `min_match_length`.
+#[allow(clippy::too_many_arguments)]
 fn find_wider_hash_chain_match(
     hash_table: &mut HashTableHCU32,
     input: &[u8],
@@ -1098,6 +1099,7 @@ enum ResolveAction {
 
 /// Resolve overlapping matches (`current_match`, `next_match`, and potentially `third_match`).
 /// Encodes sequences to `output` and advances `cur`/`literal_start`.
+#[allow(clippy::too_many_arguments)]
 fn resolve_overlapping_matches(
     input: &[u8],
     output: &mut impl Sink,
@@ -1336,7 +1338,7 @@ mod reset_tests {
         table.reset(1, 256);
 
         for (index, value) in table.chain_table.iter().enumerate() {
-            let was_touched = index >= 250 || index < 4;
+            let was_touched = !(4..250).contains(&index);
             assert_eq!(*value, if was_touched { 0 } else { u16::MAX });
         }
     }

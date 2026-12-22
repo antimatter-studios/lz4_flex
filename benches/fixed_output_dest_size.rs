@@ -1,5 +1,4 @@
 use std::hint::black_box;
-use std::io::Cursor;
 use std::time::{Duration, Instant};
 
 use lz4_flex::block::{
@@ -55,13 +54,8 @@ impl Encoder {
             Self::RustReused(table) => {
                 compress_hc_dest_size_with_table(input, output, LEVEL, table)
             }
-            Self::LibLz4 => {
-                let mut input = Cursor::new(input);
-                let written =
-                    lzzzz::lz4_hc::compress_partial(&mut input, output, lzzzz::lz4_hc::CLEVEL_MAX)
-                        .expect("liblz4 fixed-output compression");
-                (input.position() as usize, written)
-            }
+            Self::LibLz4 => lzzzz::lz4_hc::compress_fill(input, output, lzzzz::lz4_hc::CLEVEL_MAX)
+                .expect("liblz4 fixed-output compression"),
         }
     }
 
@@ -239,7 +233,7 @@ fn raw_corpora() -> Vec<RawCorpus> {
         },
         RawCorpus {
             name: "source_file",
-            bytes: repeat_to_len(&source, CORPUS_SIZE),
+            bytes: repeat_to_len(source, CORPUS_SIZE),
         },
         RawCorpus {
             name: "mixed_raw_files",

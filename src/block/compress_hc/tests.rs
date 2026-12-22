@@ -4,13 +4,15 @@ use crate::sink::SliceSink;
 use alloc::vec;
 use alloc::vec::Vec;
 
+/// Level 12 searches as hard as liblz4's level 12; the fixed-output mode
+/// sets its own, smaller budget.
 #[test]
-fn level_12_search_parameters_match_benchmarked_baseline() {
+fn level_12_search_parameters_match_liblz4() {
     let params = hc_level_params(12);
 
     assert_eq!(params.strategy, HcCompressionStrategy::Optimal);
-    assert_eq!(params.max_attempts, 4096);
-    assert_eq!(params.sufficient_match_len, 512);
+    assert_eq!(params.max_attempts, 16384);
+    assert_eq!(params.sufficient_match_len, LZ4_OPT_NUM);
 }
 
 #[test]

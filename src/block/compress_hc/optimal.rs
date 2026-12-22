@@ -144,8 +144,11 @@ fn initialize_first_match_states(
     first_match_offset: u16,
 ) -> usize {
     debug_assert!(first_match_length < LZ4_OPT_NUM);
-    for match_length in MINMATCH..=first_match_length {
-        let state = &mut optimal_states[match_length];
+    for (match_length, state) in optimal_states[..=first_match_length]
+        .iter_mut()
+        .enumerate()
+        .skip(MINMATCH)
+    {
         state.match_len = match_length as i32;
         state.match_offset = first_match_offset as i32;
         state.lit_len = literal_length;
@@ -322,7 +325,8 @@ pub(super) fn compress_opt_internal(
     stream_offset: usize,
 ) -> Result<usize, CompressError> {
     let output_start_pos = output.pos();
-    if let Some(literal_start) = parse_optimal_sequences(
+    let mut optimal_states = Vec::new();
+    if let Some(literal_start) = parse_optimal_sequences_with_scratch::<false>(
         input,
         input_pos,
         output,
@@ -331,6 +335,7 @@ pub(super) fn compress_opt_internal(
         ext_dict,
         stream_offset,
         usize::MAX,
+        &mut optimal_states,
     ) {
         handle_last_literals(output, &input[literal_start..]);
     }
@@ -342,6 +347,7 @@ pub(super) fn compress_opt_internal(
 /// Returns where those literals start, or `None` when it stopped early: no
 /// further sequence fits once the output and the pending literals reach
 /// `output_limit`, so nothing is searched past that point.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn parse_optimal_sequences(
     input: &[u8],
@@ -354,7 +360,7 @@ pub(super) fn parse_optimal_sequences(
     output_limit: usize,
 ) -> Option<usize> {
     let mut optimal_states = Vec::new();
-    parse_optimal_sequences_with_scratch(
+    parse_optimal_sequences_with_scratch::<true>(
         input,
         input_pos,
         output,
@@ -368,9 +374,10 @@ pub(super) fn parse_optimal_sequences(
 }
 
 /// Parse using caller-owned optimal states, retaining the allocation between
-/// independent fixed-output blocks.
+/// independent fixed-output blocks. `LIMITED` is false where no output limit
+/// applies, so compressing a whole input checks none.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn parse_optimal_sequences_with_scratch(
+pub(super) fn parse_optimal_sequences_with_scratch<const LIMITED: bool>(
     input: &[u8],
     input_pos: usize,
     output: &mut impl Sink,
@@ -379,7 +386,7 @@ pub(super) fn parse_optimal_sequences_with_scratch(
     ext_dict: &[u8],
     stream_offset: usize,
     output_limit: usize,
-    mut optimal_states: &mut Vec<OptimalState>,
+    optimal_states: &mut Vec<OptimalState>,
 ) -> Option<usize> {
     if input.len() - input_pos < LZ4_MIN_LENGTH {
         return Some(input_pos);
@@ -405,16 +412,12 @@ pub(super) fn parse_optimal_sequences_with_scratch(
     let mut literal_start = input_pos;
     let mut cur = input_pos;
     let state_count = LZ4_OPT_NUM + TRAILING_LITERALS;
-    if optimal_states.is_empty() {
-        optimal_states.resize(state_count, OptimalState::SENTINEL);
-    } else {
-        optimal_states.resize(state_count, OptimalState::SENTINEL);
-        optimal_states.fill(OptimalState::SENTINEL);
-    }
+    optimal_states.clear();
+    optimal_states.resize(state_count, OptimalState::SENTINEL);
     let sufficient_match_len = sufficient_match_len.min(LZ4_OPT_NUM - 1);
 
     while cur <= end_pos_check {
-        if output.pos() + (cur - literal_start) >= output_limit {
+        if LIMITED && output.pos() + (cur - literal_start) >= output_limit {
             return None;
         }
         let literal_length = (cur - literal_start) as i32;
@@ -448,14 +451,14 @@ pub(super) fn parse_optimal_sequences_with_scratch(
             continue;
         }
 
-        initialize_literal_states(&mut optimal_states, literal_length);
+        initialize_literal_states(optimal_states, literal_length);
         let mut last_match_state_index = initialize_first_match_states(
-            &mut optimal_states,
+            optimal_states,
             literal_length,
             first_match_length,
             first_match_offset,
         );
-        fill_trailing_literal_states(&mut optimal_states, last_match_state_index);
+        fill_trailing_literal_states(optimal_states, last_match_state_index);
 
         let mut encoded_prefix_early = false;
         let mut scan_offset = 1usize;
@@ -465,7 +468,7 @@ pub(super) fn parse_optimal_sequences_with_scratch(
                 break;
             }
 
-            if should_skip_optimal_search(&optimal_states, scan_offset, full_optimal_update) {
+            if should_skip_optimal_search(optimal_states, scan_offset, full_optimal_update) {
                 scan_offset += 1;
                 continue;
             }
@@ -497,13 +500,13 @@ pub(super) fn parse_optimal_sequences_with_scratch(
             ) {
                 last_match_state_index = scan_offset + 1;
                 reverse_optimal_parse_path(
-                    &mut optimal_states,
+                    optimal_states,
                     scan_offset,
                     new_match_length as i32,
                     new_match_offset as i32,
                 );
                 encode_optimal_parse_path(
-                    &optimal_states,
+                    optimal_states,
                     last_match_state_index,
                     input,
                     &mut literal_start,
@@ -514,15 +517,15 @@ pub(super) fn parse_optimal_sequences_with_scratch(
                 break;
             }
 
-            update_literal_states_before_match(&mut optimal_states, scan_offset);
+            update_literal_states_before_match(optimal_states, scan_offset);
             update_match_states_from_position(
-                &mut optimal_states,
+                optimal_states,
                 scan_offset,
                 new_match_length,
                 new_match_offset,
                 &mut last_match_state_index,
             );
-            fill_trailing_literal_states(&mut optimal_states, last_match_state_index);
+            fill_trailing_literal_states(optimal_states, last_match_state_index);
             scan_offset += 1;
         }
 
@@ -531,7 +534,7 @@ pub(super) fn parse_optimal_sequences_with_scratch(
         }
 
         finish_optimal_parse_path(
-            &mut optimal_states,
+            optimal_states,
             last_match_state_index,
             input,
             &mut literal_start,
